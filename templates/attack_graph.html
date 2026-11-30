@@ -1,0 +1,446 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Attack Surface Graph</title>
+
+    <style>
+        :root {
+            --bg: #0b1120;
+            --panel: #121c2e;
+            --panel-light: #18253a;
+            --border: #26364e;
+            --text: #e8eef8;
+            --muted: #91a1b8;
+            --cyan: #22d3ee;
+            --violet: #a78bfa;
+        }
+
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+
+        body {
+            background: var(--bg);
+            color: var(--text);
+            font-family: Inter, "Segoe UI", Arial, sans-serif;
+            min-height: 100vh;
+        }
+
+        .container { width: min(1450px, 94%); margin: auto; padding: 30px 0 50px; }
+
+        .header {
+            display: flex; justify-content: space-between; align-items: center;
+            gap: 20px; flex-wrap: wrap; margin-bottom: 24px;
+        }
+
+        .eyebrow {
+            color: var(--cyan); font-size: 11px; font-weight: 700;
+            letter-spacing: 2px; text-transform: uppercase; margin-bottom: 5px;
+        }
+
+        h1 { font-size: 25px; font-weight: 700; }
+        .subtitle { color: var(--muted); font-size: 13px; margin-top: 6px; }
+
+        .actions { display: flex; gap: 10px; flex-wrap: wrap; }
+
+        .button {
+            border: 1px solid var(--border); border-radius: 8px; padding: 10px 15px;
+            font-size: 12px; font-weight: 650; cursor: pointer; text-decoration: none;
+            background: var(--panel-light); color: var(--text);
+        }
+
+        .button.primary { background: linear-gradient(135deg, #2563eb, #0891b2); border: 0; color: white; }
+
+        .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin-bottom: 18px; }
+
+        .stat {
+            background: var(--panel); border: 1px solid var(--border);
+            border-radius: 13px; padding: 16px 18px;
+        }
+
+        .stat-label { color: var(--muted); font-size: 12px; }
+        .stat-value { font-size: 26px; font-weight: 750; margin-top: 8px; color: var(--cyan); overflow-wrap: anywhere; }
+        .stat-value.small { font-size: 18px; margin-top: 12px; }
+
+        .layout { display: grid; grid-template-columns: 1fr 320px; gap: 16px; }
+
+        .panel {
+            background: var(--panel); border: 1px solid var(--border);
+            border-radius: 14px; padding: 16px;
+        }
+
+        .graph-panel { padding: 8px; position: relative; min-height: 460px; }
+
+        svg { width: 100%; height: auto; display: block; }
+
+        .spoke { stroke: #33465f; stroke-width: 1.4; }
+        .corr { fill: none; stroke: var(--violet); stroke-width: 2.6; stroke-dasharray: 7 6; }
+        .corr-hit { fill: none; stroke: transparent; stroke-width: 14; cursor: pointer; }
+        .host-circle { fill: #0f2a3d; stroke: var(--cyan); stroke-width: 2.5; cursor: pointer; }
+        .finding-circle { stroke: #0b1120; stroke-width: 2; cursor: pointer; }
+        .multi-tool { stroke: #ffffff; stroke-width: 2.5; }
+        .node-id { fill: #0b1120; font-size: 11px; font-weight: 800; pointer-events: none; }
+        .host-label { fill: var(--text); font-size: 13px; font-weight: 700; pointer-events: none; }
+        .host-sub { fill: var(--muted); font-size: 11px; pointer-events: none; }
+        .f-label { fill: #d7e1ef; font-size: 13px; pointer-events: none; }
+        .f-sub { fill: var(--muted); font-size: 11px; pointer-events: none; }
+        .dim { opacity: 0.12; }
+
+        .side h3 { font-size: 14px; margin-bottom: 12px; }
+        .side .section + .section { margin-top: 20px; }
+
+        .legend-row { display: flex; align-items: center; gap: 10px; font-size: 12px; color: var(--muted); margin: 8px 0; }
+        .dot { width: 14px; height: 14px; border-radius: 50%; flex: none; }
+        .dash { width: 26px; border-top: 3px dashed var(--violet); flex: none; }
+        .ring { width: 14px; height: 14px; border-radius: 50%; border: 2.5px solid white; background: #64748b; flex: none; }
+
+        #details { font-size: 12px; color: #d7e1ef; line-height: 1.6; }
+        #details .muted { color: var(--muted); }
+        #details .title { font-size: 14px; font-weight: 700; margin-bottom: 6px; }
+        .tag { display: inline-block; padding: 3px 7px; margin: 2px 3px 2px 0; border-radius: 5px; background: #26354a; font-size: 10px; }
+
+        #tooltip {
+            position: fixed; pointer-events: none; display: none; z-index: 10;
+            background: #0f1a2b; border: 1px solid var(--border); border-radius: 8px;
+            padding: 9px 11px; font-size: 12px; max-width: 280px; line-height: 1.5;
+            box-shadow: 0 8px 24px rgba(0, 0, 0, .45);
+        }
+
+        .empty { color: var(--muted); text-align: center; padding: 80px 20px; font-size: 14px; }
+        .error { color: #fda4af; }
+
+        @media (max-width: 1000px) {
+            .layout { grid-template-columns: 1fr; }
+            .stats { grid-template-columns: 1fr 1fr; }
+        }
+    </style>
+</head>
+
+<body>
+<div class="container">
+
+    <header class="header">
+        <div>
+            <div class="eyebrow">Cybersecurity Analytics Platform</div>
+            <h1>Attack Surface Graph</h1>
+            <p class="subtitle">Each server with its consolidated findings around it. Dashed lines show correlated findings.</p>
+        </div>
+        <div class="actions">
+            <a class="button" href="/dashboard">← Back to Dashboard</a>
+            <button class="button primary" id="reload-button" onclick="loadGraph()">↻ Reload Graph</button>
+        </div>
+    </header>
+
+    <div class="stats">
+        <div class="stat"><div class="stat-label">Hosts</div><div class="stat-value" id="s-hosts">0</div></div>
+        <div class="stat"><div class="stat-label">Consolidated findings</div><div class="stat-value" id="s-findings">0</div></div>
+        <div class="stat"><div class="stat-label">Correlation links</div><div class="stat-value" id="s-links">0</div></div>
+        <div class="stat"><div class="stat-label">Most exposed host</div><div class="stat-value small" id="s-top">—</div></div>
+    </div>
+
+    <div class="layout">
+        <div class="panel graph-panel" id="graph"><div class="empty">Loading graph…</div></div>
+
+        <aside class="panel side">
+            <div class="section">
+                <h3>Details</h3>
+                <div id="details"><span class="muted">Hover over a finding or a dashed link to see its details. Click a host to focus on it; click it again to show everything.</span></div>
+            </div>
+
+            <div class="section">
+                <h3>Legend</h3>
+                <div class="legend-row"><span class="dot" style="background:#0f2a3d;border:2.5px solid #22d3ee"></span>Host (server)</div>
+                <div class="legend-row"><span class="dot" style="background:#ef4444"></span>Critical</div>
+                <div class="legend-row"><span class="dot" style="background:#f97316"></span>High</div>
+                <div class="legend-row"><span class="dot" style="background:#eab308"></span>Medium</div>
+                <div class="legend-row"><span class="dot" style="background:#3b82f6"></span>Low</div>
+                <div class="legend-row"><span class="dot" style="background:#64748b"></span>Info / unknown</div>
+                <div class="legend-row"><span class="ring"></span>Confirmed by 2+ tools (larger circle)</div>
+                <div class="legend-row"><span class="dash"></span>Correlation (possible relationship)</div>
+            </div>
+        </aside>
+    </div>
+</div>
+
+<div id="tooltip"></div>
+
+<script>
+    const SVG_NS = "http://www.w3.org/2000/svg";
+    const COLORS = {
+        critical: "#ef4444", high: "#f97316", medium: "#eab308",
+        low: "#3b82f6", info: "#64748b", unknown: "#64748b"
+    };
+
+    let graph = null;
+    let positions = {};
+    let focusedHost = null;
+
+    function el(tag, attrs = {}, parent = null) {
+        const node = document.createElementNS(SVG_NS, tag);
+        for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, value);
+        if (parent) parent.appendChild(node);
+        return node;
+    }
+
+    function textNode(parent, x, y, text, cls, anchor = "middle") {
+        const t = el("text", { x, y, class: cls, "text-anchor": anchor }, parent);
+        t.textContent = text;           // textContent: finding text is never run as code
+        return t;
+    }
+
+    function short(text, max) {
+        text = String(text ?? "");
+        return text.length > max ? text.slice(0, max - 1) + "…" : text;
+    }
+
+    function setText(id, value) {
+        document.getElementById(id).textContent = value;
+    }
+
+    function addLine(container, label, value) {
+        const row = document.createElement("div");
+        const strong = document.createElement("span");
+        strong.className = "muted";
+        strong.textContent = label + ": ";
+        row.appendChild(strong);
+        row.appendChild(document.createTextNode(value));
+        container.appendChild(row);
+    }
+
+    function showFindingDetails(f) {
+        const box = document.getElementById("details");
+        box.replaceChildren();
+
+        const title = document.createElement("div");
+        title.className = "title";
+        title.textContent = `${f.id} · ${f.title}`;
+        box.appendChild(title);
+
+        addLine(box, "Severity", f.severity);
+        addLine(box, "Location", `${f.host}${f.port !== null ? " : " + f.port : ""}`);
+
+        const tools = document.createElement("div");
+        const label = document.createElement("span");
+        label.className = "muted";
+        label.textContent = "Found by: ";
+        tools.appendChild(label);
+        (f.tools.length ? f.tools : ["—"]).forEach(t => {
+            const tag = document.createElement("span");
+            tag.className = "tag";
+            tag.textContent = t;
+            tools.appendChild(tag);
+        });
+        box.appendChild(tools);
+
+        const related = graph.correlations
+            .filter(c => c.source === f.id || c.target === f.id)
+            .map(c => (c.source === f.id ? c.target : c.source));
+        addLine(box, "Correlated with", related.length ? related.join(", ") : "none");
+    }
+
+    function showLinkDetails(c) {
+        const box = document.getElementById("details");
+        box.replaceChildren();
+        const title = document.createElement("div");
+        title.className = "title";
+        title.textContent = `${c.source} ↔ ${c.target}`;
+        box.appendChild(title);
+        const reason = document.createElement("div");
+        reason.textContent = c.reason || "Related findings";
+        box.appendChild(reason);
+    }
+
+    function showTooltip(event, lines) {
+        const tip = document.getElementById("tooltip");
+        tip.replaceChildren();
+        lines.forEach((line, i) => {
+            const div = document.createElement("div");
+            div.textContent = line;
+            if (i === 0) div.style.fontWeight = "700";
+            tip.appendChild(div);
+        });
+        tip.style.display = "block";
+        tip.style.left = Math.min(event.clientX + 14, window.innerWidth - 300) + "px";
+        tip.style.top = (event.clientY + 14) + "px";
+    }
+
+    function hideTooltip() {
+        document.getElementById("tooltip").style.display = "none";
+    }
+
+    function applyFocus() {
+        document.querySelectorAll("[data-host]").forEach(node => {
+            const hosts = node.getAttribute("data-host").split("|");
+            const visible = !focusedHost || hosts.includes(focusedHost);
+            node.classList.toggle("dim", !visible);
+        });
+    }
+
+    function ringRadius(n) {
+        if (n > 12) return Math.max(190, n * 15);
+        if (n > 6) return 170;
+        return 140;
+    }
+
+    function layout(data) {
+        const hosts = data.hosts;
+        const cols = hosts.length <= 3 ? Math.max(hosts.length, 1) : (hosts.length === 4 ? 2 : 3);
+        const maxR = Math.max(...hosts.map(h => ringRadius(h.findings.length)), 140);
+        const cellW = 2 * maxR + 220, cellH = 2 * maxR + 120;
+        const rows = Math.ceil(hosts.length / cols);
+        positions = {};
+
+        hosts.forEach((h, i) => {
+            const cx = (i % cols) * cellW + cellW / 2;
+            const cy = Math.floor(i / cols) * cellH + cellH / 2;
+            positions["host:" + h.host] = { x: cx, y: cy, r: 47 };
+
+            const n = h.findings.length;
+            const radius = ringRadius(n);
+            const compact = n > 8;          // crowded host: shorter labels, details on hover
+            h.findings.forEach((fid, k) => {
+                const angle = -Math.PI / 2 + (2 * Math.PI * k) / n;
+                const f = data.findings.find(x => x.id === fid);
+                const r = 17 + 6 * Math.min(Math.max(f.tools.length - 1, 0), 2);
+                positions[fid] = { x: cx + radius * Math.cos(angle), y: cy + radius * Math.sin(angle), r, angle, hostX: cx, hostY: cy, compact };
+            });
+        });
+
+        return { width: cols * cellW, height: rows * cellH };
+    }
+
+    function draw(data) {
+        const container = document.getElementById("graph");
+        container.replaceChildren();
+
+        if (!data.findings.length) {
+            const empty = document.createElement("div");
+            empty.className = "empty";
+            empty.textContent = "No findings yet. Upload reports and run the pipeline on the dashboard first.";
+            container.appendChild(empty);
+            return;
+        }
+
+        const size = layout(data);
+        const padX = 60, padY = 20;
+        const svg = el("svg", { viewBox: `${-padX} ${-padY} ${size.width + 2 * padX} ${size.height + 2 * padY}`, role: "img",
+            "aria-label": "Attack surface graph of hosts, findings and correlations" }, container);
+
+        const spokes = el("g", {}, svg);
+        const links = el("g", {}, svg);
+        const nodes = el("g", {}, svg);
+        const byId = Object.fromEntries(data.findings.map(f => [f.id, f]));
+
+        // Host -> finding spokes
+        data.findings.forEach(f => {
+            const p = positions[f.id], h = positions["host:" + f.host];
+            el("line", { x1: h.x, y1: h.y, x2: p.x, y2: p.y, class: "spoke", "data-host": f.host }, spokes);
+        });
+
+        // Correlation links (curved, dashed)
+        data.correlations.forEach(c => {
+            const a = positions[c.source], b = positions[c.target];
+            const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+            let qx = mx, qy = my;
+            const sameHost = byId[c.source].host === byId[c.target].host;
+            if (sameHost) {
+                const dx = mx - a.hostX, dy = my - a.hostY;
+                const len = Math.hypot(dx, dy) || 1;
+                qx = mx + (dx / len) * 95;
+                qy = my + (dy / len) * 95;
+            } else {
+                qy = my - 60;
+            }
+            const d = `M ${a.x} ${a.y} Q ${qx} ${qy} ${b.x} ${b.y}`;
+            const hostKey = byId[c.source].host + "|" + byId[c.target].host;
+            el("path", { d, class: "corr", "data-host": hostKey }, links);
+            const hit = el("path", { d, class: "corr-hit", "data-host": hostKey }, links);
+            hit.addEventListener("mousemove", e => showTooltip(e, [`${c.source} ↔ ${c.target}`, short(c.reason, 160)]));
+            hit.addEventListener("mouseleave", hideTooltip);
+            hit.addEventListener("click", () => showLinkDetails(c));
+            hit.addEventListener("mouseenter", () => showLinkDetails(c));
+        });
+
+        // Hosts
+        data.hosts.forEach(h => {
+            const p = positions["host:" + h.host];
+            const g = el("g", { "data-host": h.host }, nodes);
+            const circle = el("circle", { cx: p.x, cy: p.y, r: p.r, class: "host-circle" }, g);
+            textNode(g, p.x, p.y - 2, short(h.host, 16), "host-label");
+            textNode(g, p.x, p.y + 13, `${h.findings.length} finding${h.findings.length === 1 ? "" : "s"}`, "host-sub");
+
+            const sev = Object.entries(h.counts).map(([k, v]) => `${v} ${k}`).join(", ");
+            circle.addEventListener("mousemove", e => showTooltip(e, [h.host,
+                `Findings: ${h.findings.length} (${sev})`,
+                `Open ports: ${h.ports.length ? h.ports.join(", ") : "none recorded"}`,
+                `Correlated findings: ${h.correlated}`,
+                "Click to focus / unfocus"]));
+            circle.addEventListener("mouseleave", hideTooltip);
+            circle.addEventListener("click", () => {
+                focusedHost = focusedHost === h.host ? null : h.host;
+                applyFocus();
+            });
+        });
+
+        // Findings
+        data.findings.forEach(f => {
+            const p = positions[f.id];
+            const g = el("g", { "data-host": f.host }, nodes);
+            const multi = f.tools.length > 1;
+            const circle = el("circle", { cx: p.x, cy: p.y, r: p.r,
+                class: "finding-circle" + (multi ? " multi-tool" : ""),
+                fill: COLORS[f.severity] || COLORS.unknown }, g);
+            textNode(g, p.x, p.y + 3.5, f.id, "node-id");
+
+            // Label outside the ring, on the far side from the host
+            const cos = Math.cos(p.angle), sin = Math.sin(p.angle);
+            const lx = p.x + cos * (p.r + 10);
+            const ly = p.y + sin * (p.r + 12);
+            const anchor = Math.abs(cos) < 0.3 ? "middle" : (cos > 0 ? "start" : "end");
+            const baseY = sin < -0.3 ? ly - 10 : (sin > 0.3 ? ly + 8 : ly);
+            if (p.compact) {
+                textNode(g, lx, ly + (sin > 0.3 ? 8 : (sin < -0.3 ? -2 : 4)), short(f.title, 16), "f-label", anchor);
+            } else {
+                textNode(g, lx, baseY, short(f.title, 24), "f-label", anchor);
+                textNode(g, lx, baseY + 15, `${f.port !== null ? "port " + f.port + " · " : ""}${f.tools.join(" + ") || "—"}`, "f-sub", anchor);
+            }
+
+            circle.addEventListener("mousemove", e => showTooltip(e, [`${f.id} · ${f.title}`,
+                `Severity: ${f.severity}`,
+                `Location: ${f.host}${f.port !== null ? " : " + f.port : ""}`,
+                `Found by: ${f.tools.join(", ") || "—"}`]));
+            circle.addEventListener("mouseleave", hideTooltip);
+            circle.addEventListener("mouseenter", () => showFindingDetails(f));
+            circle.addEventListener("click", () => showFindingDetails(f));
+        });
+
+        applyFocus();
+    }
+
+    async function loadGraph() {
+        const container = document.getElementById("graph");
+        try {
+            const response = await fetch(`/attack-graph?refresh=${Date.now()}`, { cache: "no-store" });
+            const data = await response.json();
+            if (!response.ok) throw new Error(data.message || "Unable to load graph data.");
+
+            graph = data;
+            focusedHost = null;
+            setText("s-hosts", data.summary.hosts);
+            setText("s-findings", data.summary.findings);
+            setText("s-links", data.summary.correlations);
+            setText("s-top", data.summary.most_exposed_host || "—");
+            draw(data);
+        } catch (error) {
+            container.replaceChildren();
+            const div = document.createElement("div");
+            div.className = "empty error";
+            div.textContent = error.message;
+            container.appendChild(div);
+        }
+    }
+
+    document.addEventListener("DOMContentLoaded", loadGraph);
+</script>
+</body>
+</html>

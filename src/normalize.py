@@ -4,7 +4,6 @@ from urllib.parse import urlsplit
 
 def normalize_severity(severity):
     severity = str(severity or "unknown").strip().lower()
-
     severity_mapping = {
         "critical": "critical",
         "high": "high",
@@ -17,7 +16,7 @@ def normalize_severity(severity):
         "informational": "info",
         "unknown": "unknown",
     }
-
+    
     return severity_mapping.get(severity, "unknown")
 
 

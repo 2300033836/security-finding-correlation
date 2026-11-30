@@ -1,4 +1,3 @@
-
 from pathlib import Path
 import json
 
@@ -37,6 +36,15 @@ app = Flask(
 )
 
 app.config["MAX_CONTENT_LENGTH"] = 50 * 1024 * 1024
+
+# ============================================================
+# ATTACK SURFACE GRAPH (read-only add-on)
+# Adds /attack-graph and /attack-graph-view. Does not change
+# any existing route, the database or the JSON report.
+# ============================================================
+
+from src.attack_graph import attack_graph_bp
+app.register_blueprint(attack_graph_bp)
 
 
 # ============================================================
