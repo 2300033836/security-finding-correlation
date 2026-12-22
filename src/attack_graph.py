@@ -1,19 +1,16 @@
-"""Attack Surface Graph (read-only add-on).
+"""Report-specific Attack Surface Graph.
 
-Adds two NEW routes and touches nothing that already exists:
+Adds graph-data routes and the graph page:
 
-    /attack-graph        -> JSON: hosts, findings and correlation links
-    /attack-graph-view   -> the graph page (templates/attack_graph.html)
+    /attack-graph        -> JSON for a selected saved scan and tool
+    /attack-graph/runs   -> saved scans available to the current user
+    /attack-graph-view   -> graph page (templates/attack_graph.html)
 
-It only READS the results your pipeline already stored in MySQL
-(get_all_findings and get_correlations). It never writes to the database,
-never changes the JSON report and never changes the existing dashboard.
-
-Register it in src/app.py with two lines (see ATTACK_GRAPH_SETUP.md).
+Graph data is read from per-user scan-run snapshots written by the pipeline.
 """
-from flask import Blueprint, jsonify, render_template
+from flask import Blueprint, jsonify, render_template, request
 
-from database.db import get_all_findings, get_correlations
+from database.scan_runs import get_scan_run_for_user, list_scan_runs_for_user
 
 
 attack_graph_bp = Blueprint("attack_graph", __name__)
@@ -70,7 +67,7 @@ def build_graph(findings, correlations):
             "severity": _severity(row.get("severity")),
             "host": host,
             "port": _port(row.get("port")),
-            "tools": _tools(row.get("source_tool")),
+            "tools": _tools(row.get("source_tools") or row.get("source_tool")),
         }
         nodes.append(node)
         by_id[finding_id] = node
@@ -112,12 +109,112 @@ def build_graph(findings, correlations):
     return {"hosts": host_list, "findings": nodes, "correlations": links, "summary": summary}
 
 
+def filter_scan_for_tool(findings, correlations, tool):
+    """Keep findings reported by the selected scanner and their links."""
+    wanted = tool.casefold()
+    selected = [
+        finding for finding in findings
+        if wanted in {
+            name.casefold()
+            for name in _tools(
+                finding.get("source_tools")
+                or finding.get("source_tool")
+                or finding.get("tool")
+            )
+        }
+    ]
+    selected_ids = {
+        str(finding.get("finding_id") or "").strip()
+        for finding in selected
+    }
+    selected_links = []
+    for correlation in correlations:
+        first = str(
+            correlation.get("finding1_id") or correlation.get("finding1") or ""
+        ).strip()
+        second = str(
+            correlation.get("finding2_id") or correlation.get("finding2") or ""
+        ).strip()
+        if first in selected_ids and second in selected_ids and first != second:
+            selected_links.append(correlation)
+    return selected, selected_links
+
+
+@attack_graph_bp.route("/attack-graph/runs")
+def attack_graph_runs():
+    try:
+        return jsonify({"runs": list_scan_runs_for_user(request_user_id())})
+    except Exception as error:
+        return jsonify({"status": "error", "message": str(error)}), 500
+
+
 @attack_graph_bp.route("/attack-graph")
 def attack_graph_data():
     try:
-        return jsonify(build_graph(get_all_findings(), get_correlations()))
+        runs = list_scan_runs_for_user(request_user_id())
+        if not runs:
+            return jsonify({
+                **build_graph([], []),
+                "run_id": None,
+                "tool": "all"
+            })
+
+        requested_run_id = request.args.get("run_id")
+        if requested_run_id is None:
+            run = get_scan_run_for_user(runs[0]["id"], request_user_id())
+        else:
+            try:
+                requested_run_id = int(requested_run_id)
+            except ValueError:
+                return jsonify({
+                    "status": "error",
+                    "message": "Invalid scan run."
+                }), 400
+            run = get_scan_run_for_user(requested_run_id, request_user_id())
+
+        if run is None:
+            return jsonify({
+                "status": "error",
+                "message": "The selected scan run was not found."
+            }), 404
+
+        tool = request.args.get("tool", "all")
+        if tool.casefold() != "all":
+            matching_tool = next(
+                (saved_tool for saved_tool in run["tools"]
+                 if saved_tool.casefold() == tool.casefold()),
+                None
+            )
+            if matching_tool is None:
+                return jsonify({
+                    "status": "error",
+                    "message": "The selected tool is not included in this scan."
+                }), 400
+            tool = matching_tool
+            findings, correlations = filter_scan_for_tool(
+                run["findings"],
+                run["correlations"],
+                tool
+            )
+        else:
+            findings = run["findings"]
+            correlations = run["correlations"]
+
+        return jsonify({
+            **build_graph(findings, correlations),
+            "run_id": run["id"],
+            "run_created_at": run["created_at"],
+            "tool": tool,
+            "tools": run["tools"]
+        })
     except Exception as error:  # e.g. database not reachable
         return jsonify({"status": "error", "message": str(error)}), 500
+
+
+def request_user_id():
+    from flask import session
+
+    return session["user_id"]
 
 
 @attack_graph_bp.route("/attack-graph-view")

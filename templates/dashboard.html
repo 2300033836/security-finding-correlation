@@ -4,6 +4,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="csrf-token" content="{{ csrf_token_value }}">
     <title>Security Finding Correlation Dashboard</title>
 
     <style>
@@ -48,6 +49,60 @@
             gap: 20px;
             flex-wrap: wrap;
             margin-bottom: 30px;
+        }
+
+        .header-actions {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+
+        .profile-menu {
+            position: relative;
+        }
+
+        .profile-trigger {
+            width: 42px;
+            height: 42px;
+            display: grid;
+            place-items: center;
+            padding: 0;
+            border: 1px solid var(--border);
+            border-radius: 50%;
+            color: var(--text);
+            background: var(--panel-light);
+        }
+
+        .profile-trigger:hover,
+        .profile-trigger[aria-expanded="true"] {
+            border-color: var(--cyan);
+        }
+
+        .profile-trigger svg {
+            width: 21px;
+            height: 21px;
+        }
+
+        .profile-dropdown {
+            position: absolute;
+            z-index: 10;
+            top: calc(100% + 9px);
+            right: 0;
+            min-width: 150px;
+            padding: 8px;
+            border: 1px solid var(--border);
+            border-radius: 10px;
+            background: var(--panel);
+            box-shadow: 0 12px 30px rgb(0 0 0 / 35%);
+        }
+
+        .profile-dropdown[hidden] {
+            display: none;
+        }
+
+        .profile-dropdown form,
+        .profile-dropdown button {
+            width: 100%;
         }
 
         .brand {
@@ -340,6 +395,7 @@
         }
 
         .chart-label {
+
             color: var(--muted);
         }
 
@@ -493,6 +549,33 @@
             font-size: 10px;
         }
 
+        .finding-title {
+            display: block;
+            max-width: 260px;
+            margin-top: 5px;
+            color: var(--muted);
+            line-height: 1.4;
+            overflow-wrap: anywhere;
+        }
+
+        .review-state {
+            display: block;
+            margin-bottom: 7px;
+            color: var(--muted);
+            white-space: nowrap;
+        }
+
+        .review-actions {
+            display: flex;
+            gap: 5px;
+            flex-wrap: wrap;
+        }
+
+        .review-actions button {
+            padding: 6px 8px;
+            font-size: 10px;
+        }
+
         .empty {
             color: var(--muted);
             text-align: center;
@@ -553,9 +636,28 @@
             </div>
         </div>
 
-        <div class="status">
-            <span class="status-dot" id="status-dot"></span>
-            <span id="pipeline-status">Dashboard ready</span>
+        <div class="header-actions">
+            <div class="status">
+                <span class="status-dot" id="status-dot"></span>
+                <span id="pipeline-status">Dashboard ready</span>
+            </div>
+            <div class="profile-menu" id="profile-menu">
+                <button class="profile-trigger" id="profile-trigger" type="button"
+                        aria-label="Open profile menu" aria-expanded="false"
+                        aria-controls="profile-dropdown">
+                    <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                        <circle cx="12" cy="8" r="3.5" stroke="currentColor" stroke-width="1.8"/>
+                        <path d="M5 20c.7-3.4 3.2-5.2 7-5.2s6.3 1.8 7 5.2"
+                              stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+                    </svg>
+                </button>
+                <div class="profile-dropdown" id="profile-dropdown" hidden>
+                    <form method="post" action="{{ url_for('logout') }}">
+                        <input type="hidden" name="csrf_token" value="{{ csrf_token_value }}">
+                        <button class="secondary" type="submit">Sign out</button>
+                    </form>
+                </div>
+            </div>
         </div>
     </header>
 
@@ -736,7 +838,7 @@
         <div class="section-heading">
             <div>
                 <h2>Duplicate Analysis</h2>
-                <p>Findings identified as duplicates, with their similarity and context.</p>
+                <p>Review likely matches. Decisions are saved with this scan and do not automatically change consolidated findings.</p>
             </div>
         </div>
 
@@ -751,12 +853,13 @@
                             <th>Host Match</th>
                             <th>Port Match</th>
                             <th>Source Tools</th>
+                            <th>Review</th>
                         </tr>
                     </thead>
 
                     <tbody id="duplicates-table">
                         <tr>
-                            <td colspan="6" class="empty">
+                            <td colspan="7" class="empty">
                                 No duplicate matches loaded.
                             </td>
                         </tr>
@@ -806,6 +909,32 @@
 </div>
 
 <script>
+    const csrfToken = document.querySelector('meta[name="csrf-token"]').content;
+    const profileMenu = document.getElementById("profile-menu");
+    const profileTrigger = document.getElementById("profile-trigger");
+    const profileDropdown = document.getElementById("profile-dropdown");
+
+    profileTrigger.addEventListener("click", () => {
+        const isExpanded = profileTrigger.getAttribute("aria-expanded") === "true";
+        profileTrigger.setAttribute("aria-expanded", String(!isExpanded));
+        profileDropdown.hidden = isExpanded;
+    });
+
+    document.addEventListener("click", (event) => {
+        if (!profileMenu.contains(event.target)) {
+            profileTrigger.setAttribute("aria-expanded", "false");
+            profileDropdown.hidden = true;
+        }
+    });
+
+    document.addEventListener("keydown", (event) => {
+        if (event.key === "Escape") {
+            profileTrigger.setAttribute("aria-expanded", "false");
+            profileDropdown.hidden = true;
+            profileTrigger.focus();
+        }
+    });
+
     let findingsData = [];
     let duplicatesData = [];
     let correlationsData = [];
@@ -1030,6 +1159,7 @@
         try {
             const response = await fetch("/upload-files", {
                 method: "POST",
+                headers: { "X-CSRFToken": csrfToken },
                 body: formData
             });
 
@@ -1066,7 +1196,8 @@
                 `/run-pipeline?refresh=${Date.now()}`,
                 {
                     method: "POST",
-                    cache: "no-store"
+                    cache: "no-store",
+                    headers: { "X-CSRFToken": csrfToken }
                 }
             );
 
@@ -1274,11 +1405,11 @@
 
         if (!duplicatesData.length) {
             body.innerHTML =
-                `<tr><td colspan="6" class="empty">No duplicate matches loaded.</td></tr>`;
+                `<tr><td colspan="7" class="empty">No duplicate matches loaded.</td></tr>`;
             return;
         }
 
-        body.innerHTML = duplicatesData.map(item => {
+        body.innerHTML = duplicatesData.map((item, index) => {
             const id1 = getId(item, true);
             const id2 = getId(item, false);
 
@@ -1326,23 +1457,128 @@
                         )
                 );
 
-            const tools = uniqueTools(first, second, item);
+            const tools = uniqueTools(
+                first,
+                second,
+                {
+                    source_tools: [
+                        item.finding1_tool,
+                        item.finding2_tool
+                    ]
+                }
+            );
 
             const similarity = formatSimilarity(
                 item.similarity ?? item.similarity_score
             );
+            const reviewStatus = item.review_status || "pending";
+            const reviewLabel = {
+                confirmed_duplicate: "Confirmed duplicate",
+                not_duplicate: "Marked separate",
+                pending: "Needs review"
+            }[reviewStatus] || "Needs review";
+
+            const findingCell = (id, title, tool, severity) => `
+                <strong>${escapeHtml(id || "—")}</strong>
+                <span class="finding-title">${escapeHtml(title || "Title unavailable")}</span>
+                <span class="review-state">${escapeHtml(
+                    [tool, severity].filter(Boolean).join(" · ") || "Source unavailable"
+                )}</span>
+            `;
 
             return `
                 <tr>
-                    <td>${escapeHtml(id1 || "—")}</td>
-                    <td>${escapeHtml(id2 || "—")}</td>
-                    <td class="similarity">${escapeHtml(similarity)}</td>
+                    <td>${findingCell(
+                        id1,
+                        item.finding1_title,
+                        item.finding1_tool,
+                        item.finding1_severity
+                    )}</td>
+                    <td>${findingCell(
+                        id2,
+                        item.finding2_title,
+                        item.finding2_tool,
+                        item.finding2_severity
+                    )}</td>
+                    <td class="similarity">
+                        ${escapeHtml(similarity)}
+                        <span class="finding-title">${escapeHtml(item.evidence || "")}</span>
+                    </td>
                     <td>${escapeHtml(hostMatch)}</td>
                     <td>${escapeHtml(portMatch)}</td>
                     <td>${toolTags(tools)}</td>
+                    <td>
+                        <span class="review-state">${escapeHtml(reviewLabel)}</span>
+                        <div class="review-actions">
+                            <button class="success-button" type="button"
+                                    data-duplicate-index="${index}"
+                                    data-review-status="confirmed_duplicate">
+                                Confirm
+                            </button>
+                            <button class="danger-button" type="button"
+                                    data-duplicate-index="${index}"
+                                    data-review-status="not_duplicate">
+                                Separate
+                            </button>
+                            ${reviewStatus !== "pending" ? `
+                                <button class="secondary" type="button"
+                                        data-duplicate-index="${index}"
+                                        data-review-status="pending">
+                                    Reset
+                                </button>
+                            ` : ""}
+                        </div>
+                    </td>
                 </tr>
             `;
         }).join("");
+
+        body.querySelectorAll("[data-duplicate-index]").forEach(button => {
+            button.addEventListener("click", () => {
+                const item = duplicatesData[
+                    Number(button.dataset.duplicateIndex)
+                ];
+                updateDuplicateReview(
+                    item,
+                    button.dataset.reviewStatus,
+                    button
+                );
+            });
+        });
+    }
+
+    async function updateDuplicateReview(item, reviewStatus, button) {
+        button.disabled = true;
+
+        try {
+            const response = await fetch("/duplicates/review", {
+                method: "POST",
+                headers: {
+                    "Content-Type": "application/json",
+                    "X-CSRFToken": csrfToken
+                },
+                body: JSON.stringify({
+                    scan_run_id: item.scan_run_id,
+                    finding1_id: getId(item, true),
+                    finding2_id: getId(item, false),
+                    review_status: reviewStatus
+                })
+            });
+            const data = await response.json();
+
+            if (!response.ok) {
+                throw new Error(
+                    data.message || "Unable to save the duplicate review."
+                );
+            }
+
+            item.review_status = data.review_status;
+            renderDuplicates();
+            showMessage("Duplicate review saved.");
+        } catch (error) {
+            button.disabled = false;
+            showMessage(error.message, "error");
+        }
     }
 
     // Finding correlations table.
@@ -1502,7 +1738,8 @@
         try {
             const response = await fetch("/clear-results", {
                 method: "POST",
-                cache: "no-store"
+                cache: "no-store",
+                headers: { "X-CSRFToken": csrfToken }
             });
 
             const data = await response.json();
@@ -1546,7 +1783,8 @@
         try {
             const response = await fetch("/clear-results", {
                 method: "POST",
-                cache: "no-store"
+                cache: "no-store",
+                headers: { "X-CSRFToken": csrfToken }
             });
 
             const data = await response.json();

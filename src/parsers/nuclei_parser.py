@@ -43,6 +43,35 @@ def parse_nuclei_json(file_path):
             "Unsupported Nuclei format. Use .json or .jsonl"
         )
 
+    if path.suffix.lower() == ".jsonl":
+        findings = []
+
+        with path.open("r", encoding="utf-8-sig") as file:
+            for line_number, line in enumerate(file, start=1):
+                line = line.strip()
+                if not line:
+                    continue
+
+                try:
+                    item = json.loads(line)
+                except json.JSONDecodeError as error:
+                    if line_number == 1:
+                        try:
+                            return extract_findings(
+                                json.loads(path.read_text(encoding="utf-8-sig"))
+                            )
+                        except json.JSONDecodeError:
+                            pass
+
+                    raise ValueError(
+                        f"Invalid Nuclei JSON/JSONL at "
+                        f"line {line_number}: {error}"
+                    ) from error
+
+                findings.extend(extract_findings(item))
+
+        return findings
+
     with path.open("r", encoding="utf-8-sig") as file:
         content = file.read().strip()
 

@@ -71,6 +71,13 @@ Performs basic correlation between distinct findings, including findings associa
 
 Generates a consolidated JSON report and displays findings, summary statistics, and correlation results through a Flask web dashboard. The dashboard supports uploading multiple scan reports and downloading the generated report.
 
+Large Nuclei JSONL reports are read record-by-record, and duplicate/correlation
+comparisons are limited to findings on the same normalized host and port. The
+web upload limit remains 50 MB. Duplicate candidates show their titles, source
+tools, severity, similarity evidence, and controls to confirm or mark a pair as
+separate. Review decisions are saved with the user's scan run; they are review
+annotations and do not automatically alter the consolidated findings.
+
 ## Example
 
 Two security tools might report:
@@ -114,7 +121,11 @@ python -m pip install -r requirements.txt
 
 ### 4. Configure the Database
 
-If the application requires MySQL, install and start MySQL, create the required database, and configure the connection settings according to the project's database code. Do not commit database passwords or other secrets to GitHub.
+Install and start MySQL, create the `security_findings` database, and configure
+`DB_HOST`, `DB_USER`, `DB_PASSWORD`, `DB_NAME`, and `SECRET_KEY` in your local
+`.env` file. The application creates its user-account table when sign-up or
+sign-in is first used, and creates the scan-history table when a pipeline run
+is saved. Do not commit `.env` or other secrets to GitHub.
 
 ### 5. Run the Application
 
@@ -124,7 +135,11 @@ From the project root:
 python -m src.app
 ```
 
-Open the local address printed in the terminal in your web browser.
+Open `http://127.0.0.1:5000/dashboard` in your web browser to sign up or sign
+in. Accounts are stored in MySQL with hashed passwords. After authentication,
+the dashboard is available at `/dashboard/view`. Each successful pipeline run
+is saved to your scan history. The Attack Graph page lets you select a saved
+run and view all its findings or filter the graph to one scanner report.
 
 ## Testing
 

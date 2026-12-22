@@ -6,8 +6,10 @@ Run from the project root:
 These tests only call build_graph(); they do not touch MySQL.
 """
 import unittest
+from unittest.mock import patch
 
-from src.attack_graph import build_graph
+from src.attack_graph import build_graph, filter_scan_for_tool
+from src.app import app
 
 
 FINDINGS = [
@@ -63,6 +65,89 @@ class TestBuildGraph(unittest.TestCase):
         before = [dict(f) for f in FINDINGS]
         build_graph(FINDINGS, CORRELATIONS)
         self.assertEqual(FINDINGS, before)
+
+    def test_tool_filter_keeps_only_matching_findings_and_links(self):
+        findings = [
+            {
+                "finding_id": "F001",
+                "source_tools": ["Nmap", "Nuclei"],
+                "host": "192.168.1.10",
+                "port": 22,
+            },
+            {
+                "finding_id": "F002",
+                "source_tool": "Semgrep",
+                "host": "192.168.1.10",
+                "port": 443,
+            },
+        ]
+        correlations = [
+            {"finding1": "F001", "finding2": "F002", "reason": "shared host"},
+            {"finding1": "F001", "finding2": "F001", "reason": "self"},
+        ]
+
+        selected, links = filter_scan_for_tool(findings, correlations, "nmap")
+
+        self.assertEqual([finding["finding_id"] for finding in selected], ["F001"])
+        self.assertEqual(links, [])
+
+
+class TestAttackGraphRoutes(unittest.TestCase):
+    def setUp(self):
+        self.original_testing = app.config["TESTING"]
+        self.original_secret = app.config["SECRET_KEY"]
+        app.config.update(TESTING=True, SECRET_KEY="graph-test-secret")
+        self.client = app.test_client()
+        with self.client.session_transaction() as session:
+            session["user_id"] = 17
+
+    def tearDown(self):
+        app.config.update(
+            TESTING=self.original_testing,
+            SECRET_KEY=self.original_secret
+        )
+
+    @patch("src.attack_graph.get_scan_run_for_user")
+    @patch("src.attack_graph.list_scan_runs_for_user")
+    def test_graph_uses_selected_run_and_tool(self, list_runs, get_run):
+        list_runs.return_value = [{"id": 8, "tools": ["Nmap", "Semgrep"]}]
+        get_run.return_value = {
+            "id": 8,
+            "created_at": "2026-12-22 10:00:00",
+            "tools": ["Nmap", "Semgrep"],
+            "findings": [
+                {
+                    "finding_id": "F001",
+                    "source_tools": ["Nmap"],
+                    "title": "Open SSH",
+                    "severity": "medium",
+                    "host": "192.0.2.1",
+                    "port": 22,
+                },
+                {
+                    "finding_id": "F002",
+                    "source_tools": ["Semgrep"],
+                    "title": "SQL Injection",
+                    "severity": "high",
+                    "host": "192.0.2.1",
+                    "port": 443,
+                },
+            ],
+            "correlations": [
+                {"finding1": "F001", "finding2": "F002", "reason": "Same host"}
+            ],
+        }
+
+        response = self.client.get("/attack-graph?run_id=8&tool=Nmap")
+
+        self.assertEqual(response.status_code, 200)
+        payload = response.get_json()
+        self.assertEqual(payload["run_id"], 8)
+        self.assertEqual(payload["tool"], "Nmap")
+        self.assertEqual([finding["id"] for finding in payload["findings"]], ["F001"])
+        self.assertEqual(payload["correlations"], [])
+        list_runs.assert_called_once_with(17)
+        get_run.assert_called_once_with(8, 17)
 
 
 if __name__ == "__main__":

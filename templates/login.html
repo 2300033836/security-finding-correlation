@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Welcome | Security Finding Correlation</title>
+    <style>
+        :root {
+            --bg: #0b1120;
+            --panel: #121c2e;
+            --panel-light: #18253a;
+            --border: #26364e;
+            --text: #e8eef8;
+            --muted: #91a1b8;
+            --blue: #60a5fa;
+            --cyan: #22d3ee;
+        }
+
+        * { box-sizing: border-box; }
+
+        body {
+            min-height: 100vh;
+            margin: 0;
+            display: grid;
+            place-items: center;
+            padding: 24px;
+            color: var(--text);
+            background:
+                radial-gradient(ellipse at 20% 20%, #12324b 0, transparent 38%),
+                radial-gradient(ellipse at 80% 85%, #142446 0, transparent 40%),
+                var(--bg);
+            font-family: Inter, "Segoe UI", Arial, sans-serif;
+        }
+
+        .card {
+            width: min(100%, 440px);
+            padding: 38px;
+            border: 1px solid var(--border);
+            border-radius: 20px;
+            background: rgb(18 28 46 / 94%);
+            box-shadow: 0 24px 80px rgb(0 0 0 / 35%);
+        }
+
+        .brand {
+            display: flex;
+            align-items: center;
+            gap: 13px;
+            margin-bottom: 32px;
+        }
+
+        .brand-icon {
+            width: 46px;
+            height: 46px;
+            display: grid;
+            place-items: center;
+            border-radius: 13px;
+            background: linear-gradient(135deg, #2563eb, #0891b2);
+            font-size: 23px;
+        }
+
+        .brand-name { font-size: 14px; font-weight: 700; }
+        .brand-caption { margin-top: 4px; color: var(--muted); font-size: 11px; }
+        .eyebrow {
+            margin: 0 0 9px;
+            color: var(--cyan);
+            font-size: 11px;
+            font-weight: 700;
+            letter-spacing: 1.8px;
+            text-transform: uppercase;
+        }
+
+        h1 { margin: 0; font-size: 27px; }
+        .intro { margin: 10px 0 25px; color: var(--muted); font-size: 14px; line-height: 1.6; }
+
+        .tabs {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 6px;
+            margin-bottom: 23px;
+            padding: 5px;
+            border: 1px solid var(--border);
+            border-radius: 10px;
+            background: var(--bg);
+        }
+
+        .tab {
+            min-height: 40px;
+            border: 0;
+            border-radius: 7px;
+            color: var(--muted);
+            background: transparent;
+            font: inherit;
+            font-size: 13px;
+            font-weight: 650;
+            cursor: pointer;
+        }
+
+        .tab[aria-selected="true"] {
+            color: var(--text);
+            background: var(--panel-light);
+            box-shadow: 0 1px 5px rgb(0 0 0 / 25%);
+        }
+
+        .field { margin-bottom: 17px; }
+        label { display: block; margin-bottom: 8px; font-size: 12px; font-weight: 650; }
+        input {
+            width: 100%;
+            height: 44px;
+            padding: 0 12px;
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            outline: none;
+            color: var(--text);
+            background: var(--bg);
+            font: inherit;
+            font-size: 13px;
+        }
+
+        input:focus { border-color: var(--blue); box-shadow: 0 0 0 3px rgb(96 165 250 / 13%); }
+
+        .submit {
+            width: 100%;
+            min-height: 45px;
+            margin-top: 3px;
+            border: 0;
+            border-radius: 8px;
+            color: white;
+            background: linear-gradient(135deg, #2563eb, #0891b2);
+            font: inherit;
+            font-size: 13px;
+            font-weight: 700;
+            cursor: pointer;
+        }
+
+        .notice {
+            margin: 15px 0 0;
+            padding: 11px 12px;
+            border: 1px solid #813348;
+            border-radius: 8px;
+            color: #fda4af;
+            background: rgb(251 113 133 / 7%);
+            font-size: 12px;
+            line-height: 1.5;
+        }
+
+        @media (max-width: 480px) { .card { padding: 28px 22px; } }
+    </style>
+</head>
+<body>
+    <main class="card">
+        <div class="brand">
+            <div class="brand-icon" aria-hidden="true">⌁</div>
+            <div>
+                <div class="brand-name">Security Finding Correlation</div>
+                <div class="brand-caption">Unified vulnerability insights</div>
+            </div>
+        </div>
+
+        <p class="eyebrow">Welcome</p>
+        <h1 id="form-title">
+            {% if auth_mode == "signup" %}Create your account{% else %}Sign in to your account{% endif %}
+        </h1>
+        <p class="intro">Correlate security findings from your tools in one place.</p>
+
+        <div class="tabs" role="tablist" aria-label="Account options">
+            <button class="tab" id="signin-tab" type="button" role="tab"
+                    aria-selected="{{ 'true' if auth_mode != 'signup' else 'false' }}"
+                    aria-controls="account-form" data-mode="signin">Sign in</button>
+            <button class="tab" id="signup-tab" type="button" role="tab"
+                    aria-selected="{{ 'true' if auth_mode == 'signup' else 'false' }}"
+                    aria-controls="account-form" data-mode="signup">Sign up</button>
+        </div>
+
+        <form id="account-form" method="post"
+              action="{{ url_for('sign_up' if auth_mode == 'signup' else 'sign_in') }}"
+              data-signin-url="{{ url_for('sign_in') }}"
+              data-signup-url="{{ url_for('sign_up') }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token_value }}">
+            {% if error_message %}
+            <p class="notice" role="alert">{{ error_message }}</p>
+            {% endif %}
+            <div class="field">
+                <label for="email">Email address</label>
+                <input id="email" name="email" type="email" autocomplete="email"
+                       placeholder="you@example.com" required>
+            </div>
+            <div class="field">
+                <label for="password">Password</label>
+                <input id="password" name="password" type="password"
+                       autocomplete="{{ 'new-password' if auth_mode == 'signup' else 'current-password' }}"
+                       placeholder="Enter your password" required>
+            </div>
+            <div class="field" id="password-confirmation-field"
+                 {% if auth_mode != "signup" %}hidden{% endif %}>
+                <label for="password-confirmation">Confirm password</label>
+                <input id="password-confirmation" name="password_confirmation"
+                       type="password" autocomplete="new-password"
+                       placeholder="Enter your password again"
+                       {% if auth_mode == "signup" %}required{% endif %}>
+            </div>
+            <button class="submit" id="submit-button" type="submit">
+                {{ 'Create account' if auth_mode == 'signup' else 'Sign in' }}
+            </button>
+        </form>
+    </main>
+
+    <script>
+        const tabs = document.querySelectorAll(".tab");
+        const formTitle = document.getElementById("form-title");
+        const submitButton = document.getElementById("submit-button");
+        const accountForm = document.getElementById("account-form");
+        const passwordInput = document.getElementById("password");
+        const passwordConfirmationField = document.getElementById("password-confirmation-field");
+        const passwordConfirmationInput = document.getElementById("password-confirmation");
+
+        tabs.forEach((tab) => {
+            tab.addEventListener("click", () => {
+                const isSignup = tab.dataset.mode === "signup";
+                tabs.forEach((item) => item.setAttribute("aria-selected", String(item === tab)));
+                formTitle.textContent = isSignup ? "Create your account" : "Sign in to your account";
+                submitButton.textContent = isSignup ? "Create account" : "Sign in";
+                accountForm.action = isSignup
+                    ? accountForm.dataset.signupUrl
+                    : accountForm.dataset.signinUrl;
+                passwordInput.autocomplete = isSignup ? "new-password" : "current-password";
+                passwordConfirmationField.hidden = !isSignup;
+                passwordConfirmationInput.required = isSignup;
+            });
+        });
+    </script>
+</body>
+</html>

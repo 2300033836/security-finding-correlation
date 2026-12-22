@@ -307,20 +307,28 @@ def find_correlations(findings):
 
     correlations = []
 
-    for i in range(len(findings)):
-        for j in range(i + 1, len(findings)):
+    location_buckets = {}
+    for finding in findings:
+        host = normalize_host(finding.get("host"))
+        port = normalize_port(finding.get("port"))
 
-            finding1 = findings[i]
-            finding2 = findings[j]
+        if host and port:
+            location_buckets.setdefault((host, port), []).append(finding)
 
-            if are_correlated(finding1, finding2):
-                correlations.append({
-                    "finding1": finding1["finding_id"],
-                    "finding2": finding2["finding_id"],
-                    "reason": get_correlation_reason(
-                        finding1,
-                        finding2
-                    )
-                })
+    for bucket in location_buckets.values():
+        for i in range(len(bucket)):
+            for j in range(i + 1, len(bucket)):
+                finding1 = bucket[i]
+                finding2 = bucket[j]
+
+                if are_correlated(finding1, finding2):
+                    correlations.append({
+                        "finding1": finding1["finding_id"],
+                        "finding2": finding2["finding_id"],
+                        "reason": get_correlation_reason(
+                            finding1,
+                            finding2
+                        )
+                    })
 
     return correlations

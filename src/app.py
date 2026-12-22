@@ -1,23 +1,58 @@
 from pathlib import Path
+from datetime import timedelta
+import hmac
 import json
+import os
+import re
+import secrets
 
 from flask import (
     Flask,
     jsonify,
     render_template,
+    redirect,
     request,
-    send_file
+    session,
+    send_file,
+    url_for
 )
+import mysql.connector
 from werkzeug.utils import secure_filename
+from werkzeug.security import check_password_hash, generate_password_hash
 
+from database.auth import (
+    create_user,
+    ensure_users_table,
+    get_user_by_email
+)
+from database.scan_runs import (
+    get_latest_duplicate_pairs_for_user,
+    save_scan_run,
+    update_duplicate_review,
+)
 from database.db import (
     get_all_findings,
-    get_duplicate_matches,
     get_correlations,
     clear_pipeline_results
 )
 
 from src.pipeline import run_pipeline
+
+
+PUBLIC_ENDPOINTS = {"home", "dashboard", "sign_in", "sign_up", "static"}
+JSON_ENDPOINTS = {
+    "findings",
+    "duplicates",
+    "review_duplicate",
+    "correlations",
+    "pipeline_summary",
+    "clear_results",
+    "upload_files",
+    "run_pipeline_api",
+    "download_report",
+    "attack_graph.attack_graph_data",
+    "attack_graph.attack_graph_runs"
+}
 
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -35,12 +70,93 @@ app = Flask(
     template_folder=str(BASE_DIR / "templates")
 )
 
+app.config["SECRET_KEY"] = os.environ.get("SECRET_KEY") or secrets.token_hex(32)
+app.config["PERMANENT_SESSION_LIFETIME"] = timedelta(hours=8)
+app.config["SESSION_COOKIE_HTTPONLY"] = True
+app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
 app.config["MAX_CONTENT_LENGTH"] = 50 * 1024 * 1024
 
+
+def csrf_token():
+    token = session.get("_csrf_token")
+    if token is None:
+        token = secrets.token_urlsafe(32)
+        session["_csrf_token"] = token
+    return token
+
+
+def valid_csrf_token():
+    expected = session.get("_csrf_token")
+    submitted = request.form.get("csrf_token") or request.headers.get("X-CSRFToken")
+
+    return (
+        isinstance(expected, str)
+        and isinstance(submitted, str)
+        and hmac.compare_digest(expected, submitted)
+    )
+
+
+def render_login(error_message=None, auth_mode="signin", status=200):
+    return render_template(
+        "login.html",
+        error_message=error_message,
+        auth_mode=auth_mode
+    ), status
+
+
+@app.context_processor
+def inject_csrf_token():
+    return {"csrf_token_value": csrf_token()}
+
+
+@app.before_request
+def require_authentication():
+    endpoint = request.endpoint
+
+    if endpoint is None:
+        return None
+
+    if endpoint in PUBLIC_ENDPOINTS:
+        if (
+            endpoint in {"home", "dashboard"}
+            and session.get("user_id") is not None
+        ):
+            return redirect(url_for("dashboard_view"))
+
+        if (
+            request.method == "POST"
+            and endpoint in {"sign_in", "sign_up"}
+            and not valid_csrf_token()
+        ):
+            auth_mode = "signup" if endpoint == "sign_up" else "signin"
+            return render_login(
+                "Your session expired. Refresh the page and try again.",
+                auth_mode,
+                400
+            )
+        return None
+
+    if session.get("user_id") is None:
+        if endpoint in JSON_ENDPOINTS:
+            return jsonify({
+                "status": "error",
+                "message": "Authentication required."
+            }), 401
+        return redirect(url_for("dashboard"))
+
+    if request.method == "POST" and not valid_csrf_token():
+        return jsonify({
+            "status": "error",
+            "message": "Invalid or expired CSRF token."
+        }), 400
+
+    return None
+
+
 # ============================================================
-# ATTACK SURFACE GRAPH (read-only add-on)
-# Adds /attack-graph and /attack-graph-view. Does not change
-# any existing route, the database or the JSON report.
+# ATTACK SURFACE GRAPH
+# The graph reads a user's saved pipeline-run snapshots and can
+# filter findings to an individual scanner report.
 # ============================================================
 
 from src.attack_graph import attack_graph_bp
@@ -53,15 +169,95 @@ app.register_blueprint(attack_graph_bp)
 
 @app.route("/")
 def home():
-    return jsonify({
-        "message": "Security Finding Correlation API",
-        "status": "running"
-    })
+    return render_template("login.html")
 
 
 @app.route("/dashboard")
 def dashboard():
+    return render_template("login.html")
+
+
+@app.route("/dashboard/view")
+def dashboard_view():
     return render_template("dashboard.html")
+
+
+@app.route("/auth/sign-up", methods=["POST"])
+def sign_up():
+    email = (request.form.get("email") or "").strip().lower()
+    password = request.form.get("password") or ""
+    password_confirmation = request.form.get("password_confirmation") or ""
+
+    if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email) or len(email) > 254:
+        return render_login("Enter a valid email address.", "signup", 400)
+
+    if len(password) < 8 or len(password) > 256:
+        return render_login(
+            "Password must be between 8 and 256 characters.",
+            "signup",
+            400
+        )
+
+    if password != password_confirmation:
+        return render_login("Passwords do not match.", "signup", 400)
+
+    try:
+        ensure_users_table()
+        user_id = create_user(email, generate_password_hash(password))
+    except mysql.connector.IntegrityError:
+        return render_login(
+            "An account with that email already exists.",
+            "signup",
+            409
+        )
+    except mysql.connector.Error:
+        app.logger.exception("Unable to create account")
+        return render_login(
+            "Account storage is unavailable. Check that MySQL is running and configured.",
+            "signup",
+            503
+        )
+
+    session.clear()
+    session["user_id"] = user_id
+    session["user_email"] = email
+    session.permanent = True
+    return redirect(url_for("dashboard_view"))
+
+
+@app.route("/auth/sign-in", methods=["POST"])
+def sign_in():
+    email = (request.form.get("email") or "").strip().lower()
+    password = request.form.get("password") or ""
+
+    if len(email) > 254 or not email or not password or len(password) > 256:
+        return render_login("Invalid email or password.", "signin", 401)
+
+    try:
+        ensure_users_table()
+        user = get_user_by_email(email)
+    except mysql.connector.Error:
+        app.logger.exception("Unable to access account storage")
+        return render_login(
+            "Account storage is unavailable. Check that MySQL is running and configured.",
+            "signin",
+            503
+        )
+
+    if user is None or not check_password_hash(user["password_hash"], password):
+        return render_login("Invalid email or password.", "signin", 401)
+
+    session.clear()
+    session["user_id"] = user["id"]
+    session["user_email"] = user["email"]
+    session.permanent = True
+    return redirect(url_for("dashboard_view"))
+
+
+@app.route("/logout", methods=["POST"])
+def logout():
+    session.clear()
+    return redirect(url_for("dashboard"))
 
 
 # ============================================================
@@ -75,7 +271,61 @@ def findings():
 
 @app.route("/duplicates")
 def duplicates():
-    return jsonify(get_duplicate_matches())
+    return jsonify(get_latest_duplicate_pairs_for_user(session["user_id"]))
+
+
+@app.route("/duplicates/review", methods=["POST"])
+def review_duplicate():
+    payload = request.get_json(silent=True)
+
+    if not isinstance(payload, dict):
+        return jsonify({
+            "status": "error",
+            "message": "A JSON review request is required."
+        }), 400
+
+    scan_run_id = payload.get("scan_run_id")
+    finding1_id = payload.get("finding1_id")
+    finding2_id = payload.get("finding2_id")
+    review_status = payload.get("review_status")
+
+    if (
+        not isinstance(scan_run_id, int)
+        or isinstance(scan_run_id, bool)
+        or scan_run_id <= 0
+        or not isinstance(finding1_id, str)
+        or not finding1_id.strip()
+        or not isinstance(finding2_id, str)
+        or not finding2_id.strip()
+        or review_status not in {
+            "pending",
+            "confirmed_duplicate",
+            "not_duplicate"
+        }
+    ):
+        return jsonify({
+            "status": "error",
+            "message": "The duplicate review details are invalid."
+        }), 400
+
+    updated = update_duplicate_review(
+        scan_run_id,
+        session["user_id"],
+        finding1_id,
+        finding2_id,
+        review_status
+    )
+
+    if not updated:
+        return jsonify({
+            "status": "error",
+            "message": "That duplicate candidate was not found in your scan."
+        }), 404
+
+    return jsonify({
+        "status": "success",
+        "review_status": review_status
+    })
 
 
 @app.route("/correlations")
@@ -296,10 +546,15 @@ def run_pipeline_api():
             ),
             "multi"
         )
+        scan_run_id = save_scan_run(session["user_id"], result)
 
         return jsonify({
             "status": "success",
-            "message": "Security finding pipeline executed successfully.",
+            "message": (
+                "Security finding pipeline executed successfully. "
+                f"Saved as scan run #{scan_run_id}."
+            ),
+            "scan_run_id": scan_run_id,
             "original_count": result["original_count"],
             "duplicate_count": len(result["duplicate_pairs"]),
             "merged_count": len(result["merged_findings"]),

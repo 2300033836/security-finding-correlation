@@ -26,7 +26,8 @@ def process_findings(findings):
 
     # Step 3: Merge duplicates
     merged_findings = merge_duplicate_findings(
-        normalized_findings
+        normalized_findings,
+        duplicate_pairs
     )
 
     # Step 4: Find correlations
